@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+/dist
+/public/dist
+.DS_Store
+Thumbs.db
+
+# Production storage volume (will be mounted in Docker)
+/data/sites/*
+/data/metadata.json
+!/data/sites/.gitkeep
+
+# Local environment variables
+.env
+.env.local
+.env.production
+.env.development
+
+# Logs & temp files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.eslintcache
+.vite
+.gemini/
+.agents/
+.github/
+.idea/
+.vscode/
