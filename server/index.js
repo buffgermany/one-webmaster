@@ -236,7 +236,7 @@ function buildViteSite(siteId, siteName) {
 
   buildLogs[siteId] += `Running "npm install" inside ${siteId}...\n`;
 
-  exec('npm install', { cwd: sitePath }, async (err, stdout, stderr) => {
+  exec('npm install', { cwd: sitePath, env: { ...process.env, NODE_ENV: 'development' } }, async (err, stdout, stderr) => {
     buildLogs[siteId] += stdout || '';
     if (err) {
       buildLogs[siteId] += `\n[ERROR] npm install failed: ${err.message}\n`;
