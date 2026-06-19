@@ -36,6 +36,7 @@ const activeBuilds = {};
 
 // Middlewares
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(cors({
   origin: process.env.CLIENT_URL || 'http://localhost:5173',
@@ -214,6 +215,27 @@ app.delete('/api/sites/:siteId', authenticateToken, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete site files: ' + err.message });
   }
+});
+
+// Configure site password protection
+app.post('/api/sites/:siteId/password', authenticateToken, async (req, res) => {
+  const { siteId } = req.params;
+  const { passwordProtected, sitePassword } = req.body;
+
+  const metadata = await getMetadata();
+  const siteIndex = metadata.sites.findIndex(s => s.id === siteId);
+
+  if (siteIndex === -1) {
+    return res.status(404).json({ error: 'Site not found' });
+  }
+
+  metadata.sites[siteIndex].passwordProtected = !!passwordProtected;
+  if (passwordProtected && sitePassword) {
+    metadata.sites[siteIndex].sitePassword = sitePassword;
+  }
+  await saveMetadata(metadata);
+
+  res.json({ message: 'Access control updated successfully', site: metadata.sites[siteIndex] });
 });
 
 // Build log streaming endpoint
@@ -588,6 +610,39 @@ app.use('/sites/:siteId', async (req, res, next) => {
     return res.status(403).sendFile(path.join(__dirname, 'templates', 'stopped.html'));
   }
 
+  // Intercept for password protection check
+  if (site.passwordProtected) {
+    // 1. Handle verify-password form submission
+    if (req.path === '/verify-password' && req.method === 'POST') {
+      const { password } = req.body;
+      if (password === site.sitePassword) {
+        const hash = crypto.createHmac('sha256', JWT_SECRET).update(site.sitePassword).digest('hex');
+        res.cookie('site_auth_' + siteId, hash, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'strict',
+          maxAge: 24 * 60 * 60 * 1000 // 1 day
+        });
+        return res.redirect(`/sites/${siteId}/`);
+      } else {
+        return res.redirect(`/sites/${siteId}/?error=1`);
+      }
+    }
+
+    // 2. Validate session cookie
+    const expectedHash = crypto.createHmac('sha256', JWT_SECRET).update(site.sitePassword).digest('hex');
+    const authCookie = req.cookies['site_auth_' + siteId];
+
+    if (authCookie !== expectedHash) {
+      const isHtmlRequest = req.path === '/' || req.path === '/index.html' || (req.headers.accept && req.headers.accept.includes('text/html'));
+      if (isHtmlRequest) {
+        return res.sendFile(path.join(__dirname, 'templates', 'password.html'));
+      } else {
+        return res.status(401).json({ error: 'Unauthorized. Page is password protected.' });
+      }
+    }
+  }
+
   const sitePath = safeJoin(SITES_DIR, siteId);
   const servePath = site.type === 'vite' ? path.join(sitePath, 'dist') : sitePath;
 
@@ -687,6 +742,775 @@ fs.writeFileSync(path.join(TEMPLATES_DIR, 'stopped.html'), `
 </body>
 </html>
 `, 'utf8');
+
+fs.writeFileSync(path.join(TEMPLATES_DIR, 'password.html'), `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Protected Preview | Buff One Webmaster</title>
+  
+  <!-- Font import -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --color-obsidian: #070709;
+      --color-blue: #0066FF;
+      --color-text-main: #FFFFFF;
+      --color-text-sub: #A1A1AA;
+      --color-text-grey: #52525B;
+    }
+
+    body {
+      background-color: var(--color-obsidian);
+      color: #F3F3F5;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 1rem;
+      min-height: calc(100vh - 2rem);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    @media (min-width: 768px) {
+      body {
+        padding: 2rem;
+        min-height: calc(100vh - 4rem);
+      }
+    }
+
+    /* Continuous CSS keyframes */
+    @keyframes float-wave-1 {
+      0%, 100% { transform: translateY(0px) scaleY(1) rotate(0deg); }
+      50% { transform: translateY(-20px) scaleY(1.1) rotate(1deg); }
+    }
+    @keyframes float-wave-2 {
+      0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+      50% { transform: translateY(15px) rotate(-1.5deg) scale(0.98); }
+    }
+    @keyframes float-wave-3 {
+      0%, 100% { transform: translateY(0px) scaleX(1); }
+      50% { transform: translateY(-10px) scaleX(1.05) rotate(0.5deg); }
+    }
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 0.35; transform: scale(1) translate(0px, 0px); }
+      50% { opacity: 0.6; transform: scale(1.15) translate(15px, -15px); }
+    }
+
+    /* Grid Overlay */
+    .grid-overlay {
+      position: absolute;
+      inset: 0;
+      background-image: 
+        linear-gradient(rgba(255, 255, 255, 0.008) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.008) 1px, transparent 1px);
+      background-size: 45px 40px;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .grain-overlay {
+      position: absolute;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+      opacity: 0.035;
+      pointer-events: none;
+      mix-blend-mode: overlay;
+      z-index: 1;
+    }
+
+    /* Header */
+    header {
+      width: 100%;
+      max-width: 1200px;
+      margin: 0 auto;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 20;
+      position: relative;
+    }
+
+    .header-logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .logo-badge {
+      height: 16px;
+      width: 16px;
+      border-radius: 50%;
+      background-color: var(--color-blue);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: #FFFFFF;
+    }
+
+    .header-nav {
+      display: none;
+      align-items: center;
+      gap: 32px;
+      font-size: 11px;
+      color: #52525B;
+      font-weight: 500;
+    }
+
+    @media (min-width: 1024px) {
+      .header-nav {
+        display: flex;
+      }
+    }
+
+    /* Main Container */
+    main {
+      width: 100%;
+      max-width: 1200px;
+      margin: auto auto;
+      padding: 1.5rem 0;
+      display: grid;
+      grid-template-cols: 1fr;
+      gap: 2rem;
+      align-items: center;
+      z-index: 10;
+      position: relative;
+    }
+
+    @media (min-width: 1024px) {
+      main {
+        grid-template-cols: repeat(12, minmax(0, 1fr));
+        gap: 3rem;
+      }
+    }
+
+    /* Left Showcase Card */
+    .showcase-card {
+      position: relative;
+      overflow: hidden;
+      border-radius: 1.75rem;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 480px;
+      background: linear-gradient(135deg, #0c051e 0%, #050414 50%, #04092b 100%);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.02);
+    }
+
+    @media (min-width: 768px) {
+      .showcase-card {
+        padding: 3rem;
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .showcase-card {
+        grid-column: span 7 / span 7;
+        min-height: 580px;
+        padding: 4rem;
+      }
+    }
+
+    .ambient-glow {
+      position: absolute;
+      top: -25%;
+      left: -25%;
+      width: 150%;
+      height: 150%;
+      background: radial-gradient(circle at center, rgba(0, 102, 255, 0.12) 0%, rgba(147, 51, 234, 0.03) 40%, transparent 70%);
+      pointer-events: none;
+      z-index: 1;
+      animation: pulse-glow 15s infinite ease-in-out;
+    }
+
+    /* SVG Waves */
+    .waves-container {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      overflow: hidden;
+    }
+
+    .waves-container svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    .wave-1 {
+      animation: float-wave-1 12s infinite ease-in-out;
+      transform-origin: center;
+    }
+
+    .wave-2 {
+      animation: float-wave-2 16s infinite ease-in-out;
+      transform-origin: center;
+      opacity: 0.6;
+    }
+
+    .wave-3 {
+      animation: float-wave-3 10s infinite ease-in-out;
+      transform-origin: center;
+      opacity: 0.45;
+    }
+
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background-color: rgba(255, 255, 255, 0.02);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+      border-radius: 9999px;
+      padding: 0.35rem 0.9rem;
+      font-size: 8.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.18em;
+      color: #A1A1AA;
+      z-index: 10;
+      position: relative;
+      align-self: flex-start;
+    }
+
+    .badge-pill-dot {
+      height: 6px;
+      width: 6px;
+      border-radius: 50%;
+      background-color: var(--color-blue);
+      box-shadow: 0 0 10px rgba(0, 102, 255, 0.8);
+    }
+
+    .showcase-content {
+      z-index: 10;
+      text-align: center;
+      margin: auto 0;
+      position: relative;
+    }
+
+    .showcase-content h1 {
+      font-family: "Syne", system-ui, sans-serif;
+      font-weight: 800;
+      font-size: 28px;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+      margin: 0 0 1rem 0;
+    }
+
+    @media (min-width: 768px) {
+      .showcase-content h1 {
+        font-size: 38px;
+      }
+    }
+
+    .showcase-content p {
+      color: #A1A1AA;
+      font-size: 13px;
+      line-height: 1.6;
+      max-w: 420px;
+      margin: 0 auto 2.5rem auto;
+    }
+
+    .features-grid {
+      display: grid;
+      grid-template-cols: 1fr;
+      gap: 1.5rem;
+      max-width: 500px;
+      margin: 0 auto;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      padding-top: 2rem;
+    }
+
+    @media (min-width: 576px) {
+      .features-grid {
+        grid-template-cols: repeat(3, 1fr);
+        gap: 1.5rem;
+      }
+    }
+
+    .feature-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .feature-title {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--color-blue);
+    }
+
+    .feature-desc {
+      font-size: 11px;
+      color: #A1A1AA;
+      margin: 0;
+    }
+
+    .carousel-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+      position: relative;
+      margin-top: auto;
+    }
+
+    .carousel-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background-color: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #A1A1AA;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .carousel-btn:hover {
+      background-color: rgba(255, 255, 255, 0.07);
+      color: #ffffff;
+    }
+
+    .carousel-counter {
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      color: #52525B;
+      font-weight: 600;
+    }
+
+    /* Right Column (Form Panel) */
+    .form-column {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: stretch;
+      padding: 1rem 0;
+    }
+
+    @media (min-width: 1024px) {
+      .form-column {
+        grid-column: span 5 / span 5;
+        padding: 1rem 2rem;
+      }
+    }
+
+    .form-header {
+      margin-bottom: 2rem;
+    }
+
+    .form-header h2 {
+      font-family: "Syne", system-ui, sans-serif;
+      font-weight: 800;
+      font-size: 28px;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+      margin: 0 0 0.5rem 0;
+    }
+
+    .form-header p {
+      font-size: 12px;
+      color: #52525B;
+      margin: 0;
+    }
+
+    .form-header .link {
+      color: #E2E2E7;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    .social-logins {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .social-btn {
+      height: 48px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      cursor: pointer;
+      box-sizing: border-box;
+      transition: all 0.3s ease;
+    }
+
+    .social-btn-google {
+      background-color: rgba(255, 255, 255, 0.02);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      color: #E2E2E7;
+    }
+
+    .social-btn-google:hover {
+      background-color: rgba(255, 255, 255, 0.04);
+    }
+
+    .social-btn-github {
+      background-color: #FFFFFF;
+      border: none;
+      color: #070709;
+    }
+
+    .social-btn-github:hover {
+      background-color: #E2E2E7;
+    }
+
+    .divider {
+      display: flex;
+      align-items: center;
+      margin: 1.25rem 0;
+    }
+
+    .divider-line {
+      flex-grow: 1;
+      height: 1px;
+      background-color: rgba(255, 255, 255, 0.05);
+    }
+
+    .divider-text {
+      font-size: 9px;
+      font-weight: 700;
+      color: #52525B;
+      letter-spacing: 0.2em;
+      padding: 0 1rem;
+      text-transform: uppercase;
+    }
+
+    .form-group {
+      margin-bottom: 1.25rem;
+    }
+
+    .form-group label {
+      display: block;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #52525B;
+      margin-bottom: 0.5rem;
+    }
+
+    input[type="password"] {
+      width: 100%;
+      box-sizing: border-box;
+      background-color: rgba(12, 12, 15, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+      font-family: "Inter", sans-serif;
+      font-size: 14px;
+      color: #ffffff;
+      padding: 0.9rem 1.1rem;
+      border-radius: 8px;
+      outline: none;
+      transition: all 0.2s ease;
+      text-align: center;
+      letter-spacing: 0.35em;
+    }
+
+    input[type="password"]::placeholder {
+      letter-spacing: 0.05em;
+      color: #3f3f46;
+    }
+
+    input[type="password"]:focus {
+      border-color: rgba(0, 102, 255, 0.35);
+      background-color: #08080b;
+      box-shadow: 0 0 15px rgba(0, 102, 255, 0.04);
+    }
+
+    .submit-container {
+      position: relative;
+      margin-top: 1.5rem;
+    }
+
+    .badge-overlap {
+      position: absolute;
+      top: -6px;
+      right: 24px;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    .badge-overlap-pill {
+      background-color: var(--color-blue);
+      color: #ffffff;
+      font-size: 8px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      padding: 0.2rem 0.5rem;
+      border-radius: 9999px;
+      box-shadow: 0 2px 8px rgba(0, 102, 255, 0.4);
+    }
+
+    button[type="submit"] {
+      width: 100%;
+      height: 48px;
+      background-color: #FFFFFF;
+      color: #070709;
+      border: none;
+      border-radius: 8px;
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      cursor: pointer;
+      transition: all 0.3s ease;
+    }
+
+    button[type="submit"]:hover {
+      background-color: #E2E2E7;
+    }
+
+    button[type="submit"]:active {
+      transform: scale(0.98);
+    }
+
+    .error-box {
+      display: none;
+      padding: 0.85rem;
+      border-radius: 8px;
+      background-color: rgba(127, 29, 29, 0.15);
+      border: 1px solid rgba(239, 68, 68, 0.15);
+      color: #F87171;
+      font-size: 11px;
+      margin-bottom: 1.25rem;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    .forgot-link {
+      margin-top: 2rem;
+      text-align: center;
+    }
+
+    .forgot-link span {
+      font-size: 10px;
+      color: #52525B;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .forgot-link span:hover {
+      color: #A1A1AA;
+    }
+
+    /* Footer */
+    footer {
+      width: 100%;
+      max-width: 1200px;
+      margin: 0 auto;
+      height: 32px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      border-top: 1px solid rgba(255, 255, 255, 0.03);
+      padding-top: 1rem;
+      z-index: 20;
+      position: relative;
+    }
+
+    footer span {
+      font-size: 9px;
+      color: #52525B;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+    }
+
+    footer .accent {
+      color: var(--color-blue);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="grid-overlay"></div>
+
+  <!-- Global Header -->
+  <header>
+    <div class="header-logo">
+      <div class="logo-badge">o1</div>
+      <span>Buff. Self-hosted hosting</span>
+    </div>
+    <div class="header-nav">
+      <span>Buff.cloud</span>
+      <span>Vite Alternative</span>
+      <span>Netlify Alternative</span>
+      <span>Self-hosted Webmaster</span>
+    </div>
+  </header>
+
+  <!-- Main Grid Content -->
+  <main>
+    
+    <!-- Left Column: Showcase Card -->
+    <div class="showcase-card">
+      <div class="grain-overlay"></div>
+      <div class="ambient-glow"></div>
+
+      <!-- Waves animations -->
+      <div class="waves-container">
+        <svg viewBox="0 0 600 600" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="wave-neon-blue" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="rgba(0, 102, 255, 0)" />
+              <stop offset="25%" stop-color="rgba(0, 180, 255, 0.85)" />
+              <stop offset="75%" stop-color="rgba(0, 102, 255, 0.85)" />
+              <stop offset="100%" stop-color="rgba(0, 80, 255, 0)" />
+            </linearGradient>
+            <linearGradient id="wave-neon-purple" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="rgba(147, 51, 234, 0)" />
+              <stop offset="50%" stop-color="rgba(168, 85, 247, 0.45)" />
+              <stop offset="100%" stop-color="rgba(147, 51, 234, 0)" />
+            </linearGradient>
+            <filter id="neon-glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="8" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <path class="wave-1" d="M-50 300 C150 120, 200 480, 350 300 C450 180, 500 420, 650 300" stroke="url(#wave-neon-blue)" stroke-width="2.5" fill="none" filter="url(#neon-glow)" />
+          <path class="wave-2" d="M-50 330 C120 450, 280 210, 380 350 C480 470, 520 210, 650 330" stroke="url(#wave-neon-purple)" stroke-width="1.5" fill="none" />
+          <path class="wave-3" d="M-50 270 C180 380, 220 180, 320 320 C420 440, 480 150, 650 270" stroke="url(#wave-neon-blue)" stroke-width="1" stroke-dasharray="6 6" fill="none" />
+        </svg>
+      </div>
+
+      <!-- Badge -->
+      <div class="badge-pill">
+        <div class="badge-pill-dot"></div>
+        <span>Protected Preview</span>
+      </div>
+
+      <!-- Center Copy -->
+      <div class="showcase-content">
+        <h1>Best self-hosted alternative</h1>
+        <p>Vercel too restricted, Netlify too slow, Cpanel too old and boring. Compile, deploy, and configure Web projects locally.</p>
+        
+        <!-- Feature Ads -->
+        <div class="features-grid">
+          <div class="feature-item">
+            <span class="feature-title">Compile</span>
+            <p class="feature-desc">Zero-Config Vite & static compilers</p>
+          </div>
+          <div class="feature-item">
+            <span class="feature-title">Secure</span>
+            <p class="feature-desc">Passphrase-protected preview gates</p>
+          </div>
+          <div class="feature-item">
+            <span class="feature-title">Edit</span>
+            <p class="feature-desc">Universal browser live source IDE</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom controls slider mockup -->
+      <div class="carousel-controls">
+        <button class="carousel-btn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 19l-7-7 7-7"/></svg>
+        </button>
+        <span class="carousel-counter">01 / 03</span>
+        <button class="carousel-btn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right Column: Form Panel -->
+    <div class="form-column">
+      <div class="form-header">
+        <h2>Protected Preview</h2>
+        <p>This deployment is private. Enter your access passphrase to view the live build.</p>
+      </div>
+
+      <!-- Social Logins (Mocks matching Admin Login) -->
+      <div class="social-logins">
+        <button type="button" onclick="alert('Access to private builds is secured via security passphrase gates only.')" class="social-btn social-btn-google">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12.24 10.285V13.4h6.887c-.275 1.565-1.88 4.604-6.887 4.604-4.33 0-7.859-3.578-7.859-8s3.53-8 7.859-8c2.46 0 3.927 1.019 4.87 1.91l2.42-2.324C17.96 1.196 15.358 0 12.24 0 5.58 0 0 5.37 0 12s5.58 12 12.24 12c6.96 0 11.57-4.83 11.57-11.77 0-.79-.085-1.39-.187-1.945H12.24z"/></svg>
+          Sign in with Google
+        </button>
+        <button type="button" onclick="alert('Access to private builds is secured via security passphrase gates only.')" class="social-btn social-btn-github">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.518-1.295.962-1.594-2.665-.303-5.467-1.332-5.467-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+          Sign in with Github
+        </button>
+      </div>
+
+      <!-- Divider -->
+      <div class="divider">
+        <div class="divider-line"></div>
+        <span class="divider-text">OR</span>
+        <div class="divider-line"></div>
+      </div>
+
+      <!-- Error box -->
+      <div class="error-box" id="errorBox">
+        Authentication failed. Please verify your security passphrase and try again.
+      </div>
+
+      <!-- Credentials Form -->
+      <form method="POST" action="verify-password">
+        <div class="form-group">
+          <label>Passphrase</label>
+          <input type="password" name="password" placeholder="••••••••" required autocomplete="current-password" autofocus>
+        </div>
+
+        <div class="submit-container">
+          <!-- Overlapping Pill Badge ("Used last time") -->
+          <div class="badge-overlap">
+            <span class="badge-overlap-pill">Used last time</span>
+          </div>
+          <button type="submit">Verify Gateway</button>
+        </div>
+      </form>
+
+      <!-- Forgot Link Mock -->
+      <div class="forgot-link">
+        <span onclick="alert('Gateway passphrases are configured in your console dashboard. Contact the site owner to reset.')">Reset gateway passphrase?</span>
+      </div>
+    </div>
+  </main>
+
+  <!-- Global Footer -->
+  <footer>
+    <span>Powered by Buff <span class="accent">One Webmaster</span></span>
+  </footer>
+
+  <script>
+    if (window.location.search.includes('error=1')) {
+      document.getElementById('errorBox').style.display = 'block';
+    }
+  </script>
+</body>
+</html>`, 'utf8');
 
 fs.writeFileSync(path.join(TEMPLATES_DIR, 'not-found.html'), `
 <!DOCTYPE html>

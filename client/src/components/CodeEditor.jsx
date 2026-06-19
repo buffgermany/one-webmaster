@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Editor from '@monaco-editor/react';
 import { 
   ArrowLeft, 
   Folder, 
@@ -12,7 +13,21 @@ import {
   FileText
 } from '@phosphor-icons/react';
 
-export default function CodeEditor({ site, onBack, onMouseMove }) {
+const getEditorLanguage = (filePath) => {
+  const ext = filePath.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'html': return 'html';
+    case 'css': return 'css';
+    case 'js':
+    case 'jsx': return 'javascript';
+    case 'ts':
+    case 'tsx': return 'typescript';
+    case 'json': return 'json';
+    default: return 'plaintext';
+  }
+};
+
+export default function CodeEditor({ site, onBack }) {
   const [files, setFiles] = useState([]);
   const [loadingFiles, setLoadingSites] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState({});
@@ -139,10 +154,10 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
         setOriginalContent(activeFileContent);
         setSaveStatus('success');
         if (site.type === 'vite') {
-          setSaveMessage('Code saved successfully! Sparking background compilation pipeline...');
+          setSaveMessage('File saved. Starting build...');
           setShowTerminal(true);
         } else {
-          setSaveMessage('Code saved successfully! Site updated instantly.');
+          setSaveMessage('File saved successfully.');
         }
       } else {
         const errData = await response.json();
@@ -217,7 +232,7 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
             onClick={() => handleSelectFile(node.path)}
             className={`flex items-center gap-2.5 text-xs rounded-lg px-3 py-2 cursor-pointer transition-all select-none font-medium ${
               isActiveFile 
-                ? 'bg-brand-neon/10 text-brand-neon font-bold border border-brand-neon/20 shadow-[0_0_15px_rgba(212,255,0,0.02)]' 
+                ? 'bg-brand-neon/10 text-brand-neon font-bold border border-brand-neon/20 shadow-[0_0_15px_rgba(212,255,0,0.1)]' 
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
             }`}
           >
@@ -249,7 +264,7 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 font-mono mt-1 uppercase tracking-wider">
-              Files: /data/sites/{site.id}/
+              Staging Path: /sites/{site.id}/
             </p>
           </div>
         </div>
@@ -261,7 +276,7 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
               onClick={() => setShowTerminal(!showTerminal)}
               className={`flex items-center gap-2 text-xs px-4 py-2 rounded-full border transition-all cursor-pointer uppercase font-bold tracking-wider active:scale-95 ${
                 showTerminal 
-                  ? 'bg-brand-neon/10 border-brand-neon/20 text-brand-neon shadow-[0_0_15px_rgba(212,255,0,0.05)]' 
+                  ? 'bg-brand-neon/10 border-brand-neon/20 text-brand-neon shadow-[0_0_15px_rgba(212,255,0,0.1)]' 
                   : 'bg-zinc-900 border-white/5 text-zinc-400 hover:text-white hover:border-white/10'
               }`}
             >
@@ -277,7 +292,7 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
               className={`flex items-center gap-2 text-xs font-bold uppercase tracking-widest rounded-full px-5 py-2.5 transition-all cursor-pointer select-none ${
                 activeFileContent === originalContent
                   ? 'bg-[#111115] border border-white/5 text-zinc-600 cursor-not-allowed'
-                  : 'bg-brand-neon hover:bg-brand-neon text-[#050508] font-bold shadow-[0_4px_25px_rgba(212,255,0,0.25)] transform active:scale-95'
+                  : 'bg-brand-neon hover:bg-brand-neon text-[#050508] font-bold shadow-[0_4px_25px_rgba(212,255,0,0.2)] transform active:scale-95'
               }`}
             >
               {isSaving ? <CircleNotch size={14} className="animate-spin" /> : <FloppyDisk size={14} weight="bold" />}
@@ -287,41 +302,37 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
         </div>
       </div>
 
-      {/* Editor Grid Area */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 flex-1 items-stretch">
+      {/* Editor Grid Area - Unified Workbench */}
+      <div className="flex flex-col md:flex-row border border-white/5 bg-[#0e0e12]/90 rounded-2xl overflow-hidden h-[calc(100vh-220px)] min-h-[600px]">
         
-        {/* File Explorer (Col 4/12) */}
-        <div 
-          onMouseMove={onMouseMove}
-          className="md:col-span-4 spotlight-card p-5 rounded-2xl flex flex-col max-h-[580px] overflow-y-auto"
-        >
-          <span className="text-[10px] font-bold text-zinc-500 font-mono uppercase tracking-widest border-b border-white/5 pb-3.5 mb-4 relative z-10">
-            Source Explorer
-          </span>
-
-          {loadingFiles ? (
-            <div className="flex-1 flex flex-col items-center justify-center py-10 relative z-10">
-              <CircleNotch size={20} className="text-brand-neon animate-spin" />
-            </div>
-          ) : files.length === 0 ? (
-            <div className="text-center py-10 text-xs text-zinc-500 italic relative z-10">
-              No editable files found.
-            </div>
-          ) : (
-            <div className="space-y-1.5 relative z-10">
-              {renderTreeNode(files)}
-            </div>
-          )}
+        {/* File Explorer sidebar */}
+        <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-white/5 flex flex-col shrink-0 bg-[#09090b]/40">
+          <div className="p-4 border-b border-white/5 bg-[#09090b]/20">
+            <span className="text-[10px] font-bold text-zinc-500 font-mono uppercase tracking-widest block">
+              Files
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 space-y-1.5">
+            {loadingFiles ? (
+              <div className="flex items-center justify-center py-10">
+                <CircleNotch size={20} className="text-brand-neon animate-spin" />
+              </div>
+            ) : files.length === 0 ? (
+              <div className="text-center py-10 text-xs text-zinc-500 italic">
+                No editable files found.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {renderTreeNode(files)}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Code Input (Col 8/12) */}
-        <div 
-          onMouseMove={onMouseMove}
-          className="md:col-span-8 spotlight-card rounded-2xl flex flex-col overflow-hidden min-h-[450px]"
-        >
-          
+        {/* Code Input (Monaco Editor canvas) */}
+        <div className="flex-1 flex flex-col min-w-0 bg-[#08080a]">
           {/* Editor Header Bar */}
-          <div className="bg-[#111115]/80 border-b border-white/5 px-5 py-3 flex items-center justify-between relative z-10">
+          <div className="bg-[#0c0c10]/80 border-b border-white/5 px-5 py-3.5 flex items-center justify-between">
             <span className="text-xs font-mono text-zinc-400 truncate tracking-wide">
               {activeFilePath ? `editing: ${activeFilePath}` : 'Select a file to edit'}
             </span>
@@ -334,7 +345,7 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
           </div>
 
           {/* Core editor text area */}
-          <div className="flex-1 flex relative z-10 min-h-[300px]">
+          <div className="flex-1 flex relative min-h-0">
             {loadingContent ? (
               <div className="absolute inset-0 bg-[#050508]/85 backdrop-blur-xs flex flex-col items-center justify-center z-20">
                 <CircleNotch size={24} className="text-brand-neon animate-spin" />
@@ -349,20 +360,39 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
                 </p>
               </div>
             ) : (
-              <div className="flex-1 flex bg-[#050508]/20 h-full">
-                {/* Simulated Line numbers */}
-                <div className="bg-[#050508] border-r border-white/5 px-2.5 py-4 font-mono text-[11px] text-zinc-600 text-right select-none w-11 leading-6">
-                  {Array.from({ length: Math.max(1, activeFileContent.split('\n').length) }).map((_, i) => (
-                    <div key={i}>{i + 1}</div>
-                  ))}
-                </div>
-
-                <textarea
+              <div className="flex-1 bg-[#050508]/20 h-full overflow-hidden">
+                <Editor
+                  height="100%"
+                  language={getEditorLanguage(activeFilePath)}
+                  theme="vs-dark"
                   value={activeFileContent}
-                  onChange={(e) => setActiveFileContent(e.target.value)}
-                  className="flex-1 bg-transparent p-4 font-mono text-[12px] leading-6 text-brand-neon/90 outline-none resize-none overflow-y-auto leading-relaxed h-full focus:ring-0"
-                  spellCheck="false"
-                  style={{ tabSize: 2 }}
+                  onChange={(value) => setActiveFileContent(value || '')}
+                  loading={
+                    <div className="flex flex-col items-center justify-center p-8 text-center h-full bg-[#050508]">
+                      <CircleNotch size={24} className="text-brand-neon animate-spin" />
+                      <span className="text-xs font-mono text-zinc-500 mt-3 uppercase tracking-widest">Waking Monaco IDE...</span>
+                    </div>
+                  }
+                  options={{
+                    fontSize: 12,
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                    minimap: { enabled: false },
+                    scrollbar: {
+                      vertical: 'auto',
+                      horizontal: 'auto'
+                    },
+                    lineHeight: 20,
+                    tabSize: 2,
+                    insertSpaces: true,
+                    cursorBlinking: 'smooth',
+                    smoothScrolling: true,
+                    padding: { top: 12, bottom: 12 },
+                    renderLineHighlight: 'all',
+                    matchBrackets: 'always',
+                    autoClosingBrackets: 'always',
+                    autoClosingQuotes: 'always',
+                    colorDecorators: true
+                  }}
                 />
               </div>
             )}
@@ -370,9 +400,9 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
 
           {/* Feedback log messages */}
           {saveMessage && (
-            <div className={`p-4 border-t font-mono text-xs flex items-start gap-2.5 relative z-10 ${
+            <div className={`p-4 border-t font-mono text-xs flex items-start gap-2.5 ${
               saveStatus === 'success'
-                ? 'bg-[#d4ff00]/5 border-brand-neon/10 text-brand-neon'
+                ? 'bg-brand-neon/5 border-brand-neon/10 text-brand-neon'
                 : saveStatus === 'error'
                 ? 'bg-red-950/20 border-red-500/10 text-red-400'
                 : 'bg-[#111115]/80 border-white/5 text-zinc-400'
@@ -388,14 +418,11 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
 
       {/* Embedded Build logs Console */}
       {site.type === 'vite' && showTerminal && (
-        <div 
-          onMouseMove={onMouseMove}
-          className="spotlight-card p-5 rounded-2xl flex flex-col"
-        >
-          <div className="flex items-center justify-between border-b border-white/5 pb-3 mb-3 relative z-10">
+        <div className="border border-white/5 bg-[#0e0e12]/90 rounded-2xl p-5 flex flex-col">
+          <div className="flex items-center justify-between border-b border-white/5 pb-3 mb-3">
             <div className="flex items-center gap-2 text-xs font-mono text-white uppercase tracking-wider font-bold">
-              <Terminal size={14} className="text-brand-neon animate-pulse" />
-              <span>Vite Compilation Output</span>
+              <Terminal size={14} className="text-brand-neon" />
+              <span>Vite Build Output</span>
             </div>
             <div className="flex items-center gap-3">
               {isBuilding && (
@@ -412,12 +439,12 @@ export default function CodeEditor({ site, onBack, onMouseMove }) {
             </div>
           </div>
           
-          <div className="bg-[#050508] rounded-xl border border-white/5 p-3.5 font-mono text-[11px] text-zinc-400 h-36 overflow-y-auto terminal-scroll leading-relaxed relative z-10 shadow-inner">
+          <div className="bg-[#050508] rounded-xl border border-white/5 p-3.5 font-mono text-[11px] text-zinc-400 h-36 overflow-y-auto terminal-scroll leading-relaxed shadow-inner">
             {buildLogs ? (
               <pre className="whitespace-pre-wrap">{buildLogs}</pre>
             ) : (
               <div className="flex h-full items-center justify-center text-zinc-600 italic select-none">
-                No logs recorded yet. Saving edits triggers compilation telemetry.
+                No logs recorded yet. Saving edits triggers the build process.
               </div>
             )}
           </div>
